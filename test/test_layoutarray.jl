@@ -703,6 +703,34 @@ BroadcastStyle(::Type{<:MyVector2{T}}) where {T} = MyBroadcastStyle{1}()
             @test mul!(copy(B), A, D, 2.0, 3.0) ≈ mul!(copy(B), V, D, 2.0, 3.0) ≈ 2A * D + 3B
     end
 
+    @testset "* with views of adjoint/transposed LayoutMatrix" begin
+        A = MyMatrix(randn(5,5))
+        M = MyMatrix(randn(4,4))
+        B = randn(4,4)
+        x = randn(4)
+        y = MyVector(randn(4))
+        for V in (view(A', 2:5, 1:4), view(transpose(A), 2:5, 1:4))
+            Ṽ = Matrix(V)
+            for b in (x, B, M, M', transpose(M), Symmetric(M), Hermitian(M), UpperTriangular(M), y, V,
+                        UpperTriangular(B), Diagonal(x), Diagonal(y), Bidiagonal(x, x[1:3], :U), Tridiagonal(x[1:3], x, x[1:3]), SymTridiagonal(x, x[1:3]))
+                @test which(*, typeof.((V, b))).module == ArrayLayouts
+                @test V * b ≈ Ṽ * Array(b)
+            end
+            for a in (B, M, M', transpose(M), Symmetric(M), Hermitian(M), UpperTriangular(M), x', transpose(x), y', transpose(y),
+                        UpperTriangular(B), Diagonal(x), Diagonal(y), Bidiagonal(x, x[1:3], :U), Tridiagonal(x[1:3], x, x[1:3]), SymTridiagonal(x, x[1:3]))
+                @test which(*, typeof.((a, V))).module == ArrayLayouts
+                @test a * V ≈ Array(a) * Ṽ
+            end
+
+            @test V * Zeros(4) ≡ Zeros(4)
+            @test V * Zeros(4,3) ≡ Zeros(4,3)
+            @test Zeros(3,4) * V ≡ Zeros(3,4)
+            @test Zeros(4)' * V ≡ Zeros(4)'
+            @test transpose(Zeros(4)) * V ≡ transpose(Zeros(4))
+            @test view(V, :, 1:1) * Zeros(3)' ≡ view(V, :, 1:1) * transpose(Zeros(3)) ≡ Zeros(4,3)
+        end
+    end
+
     @testset "Diagonal * Q" begin
         A = randn(10,5)
         Q̃ = qr(A).Q
