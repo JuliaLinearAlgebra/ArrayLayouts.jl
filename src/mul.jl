@@ -410,6 +410,45 @@ LinearAlgebra.mul!(C::AbstractMatrix, A::SubLayoutMatrix, B::SubLayoutMatrix, α
 LinearAlgebra.mul!(C::AbstractVector, A::SubLayoutMatrix, B::AbstractVector, α::Number, β::Number) =
     ArrayLayouts.mul!(C, A, B, α, β)
 
+# * for subarray of adjoint/transposed layout matrix. Otherwise these fall back to
+# LinearAlgebra's generic *, which allocates the result with similar before calling mul!.
+# That loses structure and never finishes for infinite arrays.
+const SubAdjOrTransLayoutMatrix = SubArray{<:Any,2,<:AdjOrTrans{<:Any,<:LayoutMatrix}}
+
+*(A::SubAdjOrTransLayoutMatrix, B::SubAdjOrTransLayoutMatrix) = mul(A, B)
+*(A::SubAdjOrTransLayoutMatrix, B::AbstractMatrix) = mul(A, B)
+*(A::AbstractMatrix, B::SubAdjOrTransLayoutMatrix) = mul(A, B)
+*(A::SubAdjOrTransLayoutMatrix, B::AbstractVector) = mul(A, B)
+
+# disambiguation
+*(A::SubAdjOrTransLayoutMatrix, B::LayoutVector) = mul(A, B)
+*(A::SubAdjOrTransLayoutMatrix, B::LayoutMatrix) = mul(A, B)
+*(A::LayoutMatrix, B::SubAdjOrTransLayoutMatrix) = mul(A, B)
+*(A::AdjointAbsVec, B::SubAdjOrTransLayoutMatrix) = mul(A, B)
+*(A::TransposeAbsVec, B::SubAdjOrTransLayoutMatrix) = mul(A, B)
+*(A::Adjoint{<:Any,<:LayoutVector}, B::SubAdjOrTransLayoutMatrix) = mul(A, B)
+*(A::Transpose{<:Any,<:LayoutVector}, B::SubAdjOrTransLayoutMatrix) = mul(A, B)
+*(A::SubAdjOrTransLayoutMatrix, B::Diagonal{<:Any,<:LayoutVector}) = mul(A, B)
+*(A::Diagonal{<:Any,<:LayoutVector}, B::SubAdjOrTransLayoutMatrix) = mul(A, B)
+*(A::FillArrays.AbstractZeros{<:Any,2}, B::SubAdjOrTransLayoutMatrix) = FillArrays.mult_zeros(A, B)
+*(A::SubAdjOrTransLayoutMatrix, B::FillArrays.AbstractZeros{<:Any,2}) = FillArrays.mult_zeros(A, B)
+*(A::SubAdjOrTransLayoutMatrix, B::FillArrays.AbstractZeros{<:Any,1}) = FillArrays.mult_zeros(A, B)
+*(A::AdjointAbsVec{<:Any,<:FillArrays.AbstractZeros{<:Any,1}}, B::SubAdjOrTransLayoutMatrix) = (B' * A')'
+*(A::TransposeAbsVec{<:Any,<:FillArrays.AbstractZeros{<:Any,1}}, B::SubAdjOrTransLayoutMatrix) = transpose(transpose(B) * transpose(A))
+*(A::SubAdjOrTransLayoutMatrix, B::AdjOrTrans{<:Any,<:FillArrays.AbstractZeros{<:Any,1}}) = A * permutedims(parent(B))
+for Mod in (:Adjoint, :Transpose, :Symmetric, :Hermitian, :UpperOrLowerTriangular)
+    @eval begin
+        *(A::SubAdjOrTransLayoutMatrix, B::$Mod{<:Any,<:LayoutMatrix}) = mul(A, B)
+        *(A::$Mod{<:Any,<:LayoutMatrix}, B::SubAdjOrTransLayoutMatrix) = mul(A, B)
+    end
+end
+for Struc in (:AbstractTriangular, :Diagonal, :Bidiagonal, :SymTridiagonal, :Tridiagonal)
+    @eval begin
+        *(A::SubAdjOrTransLayoutMatrix, B::$Struc) = mul(A, B)
+        *(A::$Struc, B::SubAdjOrTransLayoutMatrix) = mul(A, B)
+    end
+end
+
 
 ###
 # Dot
