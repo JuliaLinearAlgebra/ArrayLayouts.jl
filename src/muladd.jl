@@ -260,7 +260,10 @@ function materialize!(M::MatMulMatAdd)
     default_blasmul!(α, unalias(C,A), unalias(C,B), iszero(β) ? false : β, C)
 end
 
-function materialize!(M::MatMulMatAdd{<:AbstractStridedLayout,<:AbstractStridedLayout,<:AbstractStridedLayout})
+materialize!(M::MatMulMatAdd{<:AbstractStridedLayout,<:AbstractStridedLayout,<:AbstractStridedLayout}) =
+    _strided_muladd!(M)
+
+function _strided_muladd!(M)
     α, Ain, Bin, β, C = M.α, M.A, M.B, M.β, M.C
     A = unalias(C, Ain)
     B = unalias(C, Bin)
@@ -292,6 +295,20 @@ end
 
 @inline _gemv!(tA, α, A, x, β, y) = BLAS.gemv!(tA, α, unalias(y,A), unalias(y,x), β, y)
 @inline _gemm!(tA, tB, α, A, B, β, C) = BLAS.gemm!(tA, tB, α, unalias(C,A), unalias(C,B), β, C)
+
+function materialize!(M::MulAdd{SA,SB,SC,I,<:AbstractMatrix{T},<:AbstractMatrix{T},<:AbstractMatrix{T}}) where {
+        SA<:AbstractColumnMajor,SB<:AbstractColumnMajor,SC<:AbstractColumnMajor,I<:Base.BitInteger,T<:BlasFloat}
+    α, β = T(M.α), T(M.β)
+    # GEMM may skip A and B for zero α, and requires one-based matrices.
+    if iszero(M.α) || α != M.α || β != M.β || Base.has_offset_axes(M.A, M.B, M.C)
+        if Union{SA,SB,SC} <: Union{DenseColumnMajor,ColumnMajor}
+            return _strided_muladd!(M)
+        end
+        # Custom layouts may define their own matrix-matrix materialize! method.
+        return invoke(materialize!, Tuple{MatMulMatAdd{SA,SB,SC}}, M)
+    end
+    _gemm!('N', 'N', α, M.A, M.B, β, M.C)
+end
 
 # work around pointer issues
 @inline materialize!(M::BlasMatMulVecAdd{<:AbstractColumnMajor,<:AbstractStridedLayout,<:AbstractStridedLayout}) =
