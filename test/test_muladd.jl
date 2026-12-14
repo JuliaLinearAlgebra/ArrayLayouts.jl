@@ -3,18 +3,26 @@ module TestMulAdd
 using ArrayLayouts, FillArrays, Random, StableRNGs, LinearAlgebra, Test, Quaternions, StaticArrays
 using ArrayLayouts: DenseColumnMajor, AbstractStridedLayout, AbstractColumnMajor, DiagonalLayout, mul, Mul, zero!
 
-mutable struct ScalarReadMatrix{T} <: AbstractMatrix{T}
+mutable struct ScalarReadMatrix{T,L<:AbstractColumnMajor} <: AbstractMatrix{T}
     data::Matrix{T}
     reads::Int
 end
+ScalarReadMatrix(data::Matrix{T}, reads::Int) where T = ScalarReadMatrix{T,DenseColumnMajor}(data, reads)
 Base.size(A::ScalarReadMatrix) = size(A.data)
 Base.strides(A::ScalarReadMatrix) = strides(A.data)
 Base.cconvert(::Type{Ptr{T}}, A::ScalarReadMatrix{T}) where T = Base.cconvert(Ptr{T}, A.data)
 Base.unsafe_convert(::Type{Ptr{T}}, A::ScalarReadMatrix{T}) where T = Base.unsafe_convert(Ptr{T}, A.data)
-ArrayLayouts.MemoryLayout(::Type{<:ScalarReadMatrix}) = DenseColumnMajor()
+ArrayLayouts.MemoryLayout(::Type{ScalarReadMatrix{T,L}}) where {T,L} = L()
 function Base.getindex(A::ScalarReadMatrix, i::Int, j::Int)
     A.reads += 1
     A.data[i, j]
+end
+
+struct CustomColumnMajor <: AbstractColumnMajor end
+const custom_fallback_calls = Ref(0)
+function ArrayLayouts.materialize!(M::ArrayLayouts.MatMulMatAdd{CustomColumnMajor,DenseColumnMajor,DenseColumnMajor})
+    custom_fallback_calls[] += 1
+    muladd!(M.α, M.A.data, M.B, M.β, M.C)
 end
 
 Random.seed!(0)
@@ -137,6 +145,19 @@ Random.seed!(0)
     end
 
     @testset "Matrix * Matrix" begin
+        @testset "integer coefficients with a custom column-major fallback" begin
+            A = ScalarReadMatrix{Float32,CustomColumnMajor}(Float32[1 2; 3 4], 0)
+            B = Float32[2 -1; 1 3]
+            for (α, β, fallback) in ((2, -1, false), (0, 1, true), (2^24+1, 1, true), (1, 2^24+1, true))
+                C = ones(Float32, 2, 2)
+                expected = muladd!(α, A.data, B, β, copy(C))
+                calls = custom_fallback_calls[]
+                @test muladd!(α, A, B, β, C) === C
+                @test C == expected
+                @test custom_fallback_calls[] == calls + fallback
+            end
+        end
+
         @testset "gemm with integer coefficients" begin
             for T in (Float32, Float64, ComplexF32, ComplexF64)
                 A = T[1 2; 3 4]
